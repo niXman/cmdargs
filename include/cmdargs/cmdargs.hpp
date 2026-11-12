@@ -890,6 +890,30 @@ struct contains_short
 
 /*************************************************************************************************/
 
+struct cli_name_t {
+    std::string_view name;
+};
+
+template<typename Unused, typename T>
+struct is_cli_name_pred: std::false_type
+{};
+
+template<typename Unused>
+struct is_cli_name_pred<Unused, cli_name_t>
+    :std::true_type
+{};
+
+template<typename ...Types>
+struct contains_cli_name
+    :contains<is_cli_name_pred, char, Types...>
+{};
+
+template<typename... Ts>
+inline constexpr std::size_t count_cli_name_v
+    = (0u + ... + (std::is_same_v<std::decay_t<Ts>, cli_name_t> ? 1u : 0u));
+
+/*************************************************************************************************/
+
 struct optional_option_t {};
 
 struct positional_option_t {};
@@ -1241,6 +1265,8 @@ private:
     const bool m_is_required;
     const bool m_is_positional;
     const char m_short_name;
+    const bool m_has_cli_name;
+    const std::string_view m_cli_name;
     const bool m_uses_custom_validator;
     validator_type m_validator;
     const bool m_uses_custom_converter;
@@ -1263,6 +1289,8 @@ public:
         ,m_is_required{o.m_is_required}
         ,m_is_positional{o.m_is_positional}
         ,m_short_name{o.m_short_name}
+        ,m_has_cli_name{o.m_has_cli_name}
+        ,m_cli_name{o.m_cli_name}
         ,m_uses_custom_validator{o.m_uses_custom_validator}
         ,m_validator{o.m_validator}
         ,m_uses_custom_converter{o.m_uses_custom_converter}
@@ -1281,6 +1309,8 @@ public:
         ,m_is_required{o.m_is_required}
         ,m_is_positional{o.m_is_positional}
         ,m_short_name{o.m_short_name}
+        ,m_has_cli_name{o.m_has_cli_name}
+        ,m_cli_name{o.m_cli_name}
         ,m_uses_custom_validator{o.m_uses_custom_validator}
         ,m_validator{std::move(o.m_validator)}
         ,m_uses_custom_converter{o.m_uses_custom_converter}
@@ -1305,6 +1335,8 @@ public:
         ,m_is_required{!details::contains<std::is_same, details::optional_option_t, Args...>::value}
         ,m_is_positional{details::contains<std::is_same, details::positional_option_t, Args...>::value}
         ,m_short_name{get_short_name(as_tuple)}
+        ,m_has_cli_name{has_cli_name(as_tuple)}
+        ,m_cli_name{get_cli_name(as_tuple)}
         ,m_uses_custom_validator{
             has_visitor<validator_type>(as_tuple)
             || !std::is_same_v<
@@ -1331,6 +1363,10 @@ public:
         using ext_converter_type = details::tuple_ext_c_t<std::tuple<Args...>>;
         static_assert(details::count_validator_with_deps_v<Args...> <= 1u);
         static_assert(details::count_converter_with_deps_v<Args...> <= 1u);
+        static_assert(
+            details::count_cli_name_v<Args...> <= 1u
+            ,"cmdargs: option cannot have more than one name_()"
+        );
         static_assert(
             (details::count_validator_with_deps_v<Args...> == 0u)
             || (details::count_plain_validators_v<validator_type, Args...> == 0u)
@@ -1383,9 +1419,12 @@ public:
         return res;
     }
 
-    static constexpr std::string_view name() noexcept {
+    static constexpr std::string_view tag_name() noexcept {
         constexpr auto n = details::type_name<ID>();
         return n.substr(0, n.length()-(sizeof(CMDARGS_STRINGIZE(__CMDARGS__OPTION_SUFFIX))-1));
+    }
+    std::string_view name() const noexcept {
+        return m_has_cli_name ? m_cli_name : tag_name();
     }
     std::string_view type_name() const noexcept { return m_type_name; }
     std::string_view description() const noexcept { return m_description; }
@@ -1569,6 +1608,17 @@ private:
 
         return '\0';
     }
+    template<typename ...Types>
+    static constexpr bool has_cli_name(const std::tuple<Types...> &) noexcept
+    { return details::contains_cli_name<Types...>::value; }
+    template<typename ...Types>
+    static std::string_view get_cli_name(const std::tuple<Types...> &tuple) noexcept {
+        if constexpr ( details::contains_cli_name<Types...>::value ) {
+            return std::get<details::cli_name_t>(tuple).name;
+        }
+
+        return {};
+    }
 };
 
 /*************************************************************************************************/
@@ -1676,6 +1726,9 @@ struct kwords_group {
 
     static constexpr details::short_name_t short_(char name) noexcept
     { return details::short_name_t{name}; }
+
+    static constexpr details::cli_name_t name_(std::string_view name) noexcept
+    { return details::cli_name_t{name}; }
 
     template<typename ...Types>
     static auto and_(const Types &...args) noexcept
@@ -1868,7 +1921,7 @@ private:
                 == std::tuple_size<details::without_duplicates<std::is_same, tuple_type>>::value
             ,"duplicates of keywords is detected!"
         );
-        return details::relations_list<R, Types...>{args.name()...};
+        return details::relations_list<R, Types...>{args.tag_name()...};
     }
 };
 
@@ -2121,6 +2174,35 @@ public:
         );
     }
 
+    std::string_view cli_name_of(std::string_view tag) const {
+        std::string_view found = tag;
+        for_each(
+            [&found, tag](const auto &item) {
+                if ( item.tag_name() == tag ) {
+                    found = item.name();
+
+                    return false;
+                }
+
+                return true;
+            }
+            ,false
+        );
+
+        return found;
+    }
+    std::vector<std::string_view> cli_names_for(
+        const std::vector<std::string_view> &tags) const
+    {
+        std::vector<std::string_view> out;
+        out.reserve(tags.size());
+        for ( const auto &tag: tags ) {
+            out.push_back(cli_name_of(tag));
+        }
+
+        return out;
+    }
+
     // F -> bool(const auto & option<...>)
     // F should return TRUE to continue, of FALSE to break.
     template<typename F>
@@ -2133,6 +2215,51 @@ public:
     }
 
 private:
+    std::string validate_option_names() const {
+        std::vector<std::string_view> names;
+        names.reserve(sizeof...(Args));
+        std::string error;
+        for_each(
+            [&names, &error](const auto &item) {
+                const auto n = item.name();
+                if ( n.empty() ) {
+                    error = "invalid option name \"\": name is empty";
+
+                    return false;
+                }
+                if ( n.front() == '-' ) {
+                    error = "invalid option name \"";
+                    error += n;
+                    error += "\": name starts with '-'";
+
+                    return false;
+                }
+                if ( n.find('=') != std::string_view::npos ) {
+                    error = "invalid option name \"";
+                    error += n;
+                    error += "\": name contains '='";
+
+                    return false;
+                }
+                for ( const auto &prev: names ) {
+                    if ( prev == n ) {
+                        error = "duplicate option name \"";
+                        error += n;
+                        error += "\"";
+
+                        return false;
+                    }
+                }
+                names.push_back(n);
+
+                return true;
+            }
+            ,false
+        );
+
+        return error;
+    }
+
     template<typename Iter, typename ...TArgs>
     friend void parse_kv_list(
          std::string *emsg
@@ -2143,12 +2270,12 @@ private:
         ,args_pack<TArgs...> &set
     );
 
-    bool get_is_set(const std::string_view name) const {
+    bool get_is_set(const std::string_view tag) const {
         bool res = false;
         for_each(
              m_kwords
-            ,[&res, &name](const auto &item) {
-                if ( item.name() == name ) {
+            ,[&res, tag](const auto &item) {
+                if ( item.tag_name() == tag ) {
                     res = item.is_set();
                 }
                 return res == false;
@@ -2208,7 +2335,7 @@ private:
                 for ( const auto &it: list ) {
                     bool is_set = get_is_set(it);
                     if ( !is_set ) {
-                        res.push_back(it);
+                        res.push_back(cli_name_of(it));
                     }
                 }
                 return res;
@@ -2232,6 +2359,9 @@ private:
                     ret.clear();
                 } else {
                     ret = list;
+                    for ( auto &it: ret ) {
+                        it = cli_name_of(it);
+                    }
                 }
                 return ret;
             }
@@ -2250,7 +2380,7 @@ private:
                 for ( const auto &it: list ) {
                     bool is_set = get_is_set(it);
                     if ( is_set ) {
-                        ret.push_back(it);
+                        ret.push_back(cli_name_of(it));
                     }
                 }
                 return ret;
@@ -2613,8 +2743,8 @@ bool apply_short_option(
                 static const std::string_view _true{"true"};
                 item.convert(_true);
             }
-            if ( item.name() == details::help_option_type::name()
-                || item.name() == details::version_option_type::name() )
+            if ( item.name() == details::help_option_type::tag_name()
+                || item.name() == details::version_option_type::tag_name() )
             {
                 early_return = true;
             }
@@ -2689,6 +2819,13 @@ void parse_kv_list(
     ,Iter end
     ,args_pack<Args...> &args)
 {
+    std::string schema_error = args.validate_option_names();
+    if ( !schema_error.empty() ) {
+        report_parse_error<args_pack<Args...>>(emsg, std::move(schema_error));
+
+        return;
+    }
+
     for ( ; beg != end; ++beg ) {
         if ( pref ) {
             std::string_view tok{*beg};
@@ -2846,7 +2983,7 @@ void parse_kv_list(
                 return;
             }
         } else {
-            if ( key != details::version_option_type::name() ) {
+            if ( key != details::version_option_type::tag_name() ) {
                 if ( !args.is_bool_type(key) ) {
                     std::string msg = "a value must be provided for \"";
                     msg += (pref ? pref : "");
@@ -2877,7 +3014,7 @@ void parse_kv_list(
                 // version case
                 args.for_each(
                     [](auto &item) {
-                        if ( item.name() == details::version_option_type::name() ) {
+                        if ( item.name() == details::version_option_type::tag_name() ) {
                             item.set_value(item.get_default_value());
                             return false;
                         }
@@ -2887,8 +3024,8 @@ void parse_kv_list(
                 );
             }
 
-            if ( key == details::help_option_type::name()
-                || key == details::version_option_type::name() )
+            if ( key == details::help_option_type::tag_name()
+                || key == details::version_option_type::tag_name() )
             {
                 return;
             }
@@ -3163,7 +3300,7 @@ OS& show_help(OS &os, const char *argv0, const args_pack<Args...> &args) {
     );
 
     args.for_each(
-        [&os, max_len, &format_left](const auto &item) {
+        [&os, &args, max_len, &format_left](const auto &item) {
             static const char ident[] = "                                        ";
             std::ostringstream tmp;
             format_left(tmp, item);
@@ -3182,15 +3319,24 @@ OS& show_help(OS &os, const char *argv0, const args_pack<Args...> &args) {
             }
             const auto &and_list = item.and_list();
             if ( !and_list.empty() ) {
-                os << ", and(" << details::cat_vector("--", and_list) << ")";
+                os << ", and("
+                    << details::cat_vector("--", args.cli_names_for(and_list))
+                    << ")"
+                ;
             }
             const auto &or_list = item.or_list();
             if ( !or_list.empty() ) {
-                os << ", or(" << details::cat_vector("--", or_list) << ")";
+                os << ", or("
+                    << details::cat_vector("--", args.cli_names_for(or_list))
+                    << ")"
+                ;
             }
             const auto &not_list = item.not_list();
             if ( !not_list.empty() ) {
-                os << ", not(" << details::cat_vector("--", not_list) << ")";
+                os << ", not("
+                    << details::cat_vector("--", args.cli_names_for(not_list))
+                    << ")"
+                ;
             }
             os << ")" << details::endl;
 

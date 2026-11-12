@@ -2777,6 +2777,243 @@ static void test_max_options() {
 
 /*************************************************************************************************/
 
+static void test_reserved_names_00() {
+    auto thrown_what = [](auto &&fn) {
+        try {
+            fn();
+        } catch ( const cmdargs::invalid_argument &ex ) {
+            return std::string{ex.what()};
+        }
+
+        return std::string{};
+    };
+
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(fname, std::string, "source file name");
+            CMDARGS_OPTION(is_static, bool, "link statically", optional, name_("static"), short_('s'));
+            CMDARGS_OPTION(def, std::string, "fallback value", optional, name_("default"));
+            CMDARGS_OPTION(file_name, std::string, "input file", optional, name_("file-name"));
+            CMDARGS_OPTION(lib, std::string, "library", optional, and_(is_static));
+        } const kwords;
+
+        CMDARGS_ASSERT(kwords.fname.name() == "fname");
+        CMDARGS_ASSERT(kwords.is_static.name() == "static");
+        CMDARGS_ASSERT(kwords.def.name() == "default");
+        CMDARGS_ASSERT(kwords.file_name.name() == "file-name");
+
+        {
+            std::ostringstream os;
+            cmdargs::show_help(os, "/test", kwords);
+            const auto help = os.str();
+            CMDARGS_ASSERT(help.find("--fname=*") != std::string::npos);
+            CMDARGS_ASSERT(help.find("-s, --static=*") != std::string::npos);
+            CMDARGS_ASSERT(help.find("--default=*") != std::string::npos);
+            CMDARGS_ASSERT(help.find("--file-name=*") != std::string::npos);
+            CMDARGS_ASSERT(help.find("--is_static") == std::string::npos);
+            CMDARGS_ASSERT(help.find("and(--static)") != std::string::npos);
+        }
+        {
+            const char * const margv[] = {
+                 "cmdargs-test"
+                ,"--fname=a.cpp"
+                ,"-s"
+                ,"--default=fast"
+                ,"--file-name=b.cpp"
+                ,"--lib=libc"
+            };
+            int margc = sizeof(margv) / sizeof(margv[0]);
+
+            std::string emsg;
+            auto args = cmdargs::parse_args(
+                 &emsg
+                ,margc
+                ,cmdargs_mutable_argv(margv)
+                ,kwords
+            );
+            CMDARGS_ASSERT(emsg.empty());
+            CMDARGS_ASSERT(args.get(kwords.fname) == "a.cpp");
+            CMDARGS_ASSERT(args.is_set(kwords.is_static));
+            CMDARGS_ASSERT(args.get(kwords.is_static) == true);
+            CMDARGS_ASSERT(args.get(kwords.def) == "fast");
+            CMDARGS_ASSERT(args.get(kwords.file_name) == "b.cpp");
+            CMDARGS_ASSERT(args.get(kwords.lib) == "libc");
+        }
+        {
+            const char * const margv[] = {
+                 "cmdargs-test"
+                ,"--fname=a.cpp"
+                ,"--lib=libc"
+            };
+            int margc = sizeof(margv) / sizeof(margv[0]);
+
+            std::string emsg;
+            auto args = cmdargs::parse_args(
+                 &emsg
+                ,margc
+                ,cmdargs_mutable_argv(margv)
+                ,kwords
+            );
+            (void)args;
+            CMDARGS_ASSERT(has_substring(emsg, "together with \"--static\""));
+        }
+        {
+            const char * const margv[] = {
+                 "cmdargs-test"
+                ,"--is_static"
+            };
+            int margc = sizeof(margv) / sizeof(margv[0]);
+
+            std::string emsg;
+            auto args = cmdargs::parse_args(
+                 &emsg
+                ,margc
+                ,cmdargs_mutable_argv(margv)
+                ,kwords
+            );
+            (void)args;
+            CMDARGS_ASSERT(has_substring(emsg, "extra \"--is_static\""));
+        }
+        {
+            std::istringstream is{"fname=a.cpp\nstatic=true\ndefault=fast\nfile-name=b.cpp\n"};
+            std::string emsg;
+            auto args = cmdargs::from_file(&emsg, is, kwords);
+            CMDARGS_ASSERT(emsg.empty());
+            CMDARGS_ASSERT(args.get(kwords.fname) == "a.cpp");
+            CMDARGS_ASSERT(args.get(kwords.is_static) == true);
+            CMDARGS_ASSERT(args.get(kwords.def) == "fast");
+            CMDARGS_ASSERT(args.get(kwords.file_name) == "b.cpp");
+        }
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(lib, std::string, "library", optional, and_(is_static));
+            CMDARGS_OPTION(is_static, bool, "link statically", optional, name_("static"));
+        } const kwords;
+
+        std::ostringstream os;
+        cmdargs::show_help(os, "/test", kwords);
+        CMDARGS_ASSERT(os.str().find("and(--static)") != std::string::npos);
+
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"--lib=libc"
+        };
+        int margc = sizeof(margv) / sizeof(margv[0]);
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(has_substring(emsg, "together with \"--static\""));
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(is_static, bool, "link statically", optional, name_("static"));
+            CMDARGS_OPTION(also_static, bool, "also static", optional, name_("static"));
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test", "--unused"};
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,2
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(emsg == "duplicate option name \"static\"");
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(mode, std::string, "mode");
+            CMDARGS_OPTION(mode_alias, std::string, "mode alias", name_("mode"));
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test"};
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,1
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(emsg == "duplicate option name \"mode\"");
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(usage, bool, "usage", optional, name_("help"));
+            CMDARGS_OPTION_HELP();
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test"};
+        const auto what = thrown_what([&]{
+            auto args = cmdargs::parse_args(
+                 nullptr
+                ,1
+                ,cmdargs_mutable_argv(margv)
+                ,kwords
+            );
+            (void)args;
+        });
+        CMDARGS_ASSERT(what == "duplicate option name \"help\"");
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(is_static, bool, "link statically", optional, name_(""));
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test"};
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,1
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(emsg == "invalid option name \"\": name is empty");
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(broken, std::string, "broken", name_("a=b"));
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test"};
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,1
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(emsg == "invalid option name \"a=b\": name contains '='");
+    }
+    {
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(is_static, bool, "link statically", optional, name_("-static"));
+        } const kwords;
+
+        const char * const margv[] = {"cmdargs-test", "--unused"};
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,2
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+        (void)args;
+        CMDARGS_ASSERT(emsg == "invalid option name \"-static\": name starts with '-'");
+    }
+}
+
+/*************************************************************************************************/
+
 #define TEST(func) \
     do { \
         std::cout << "[" << __COUNTER__ << "] test for " #func "..." << std::flush; \
@@ -2815,6 +3052,8 @@ int main(int, char **) {
     TEST(test_positional_00);
     TEST(test_positional_enum_00);
     TEST(test_short_00);
+
+    TEST(test_reserved_names_00);
 
     TEST(test_validator_with_deps_00);
 

@@ -168,7 +168,7 @@ struct: cmdargs::kwords_group {
 int main(int argc, char **argv) {
     std::ifstream is;
     std::string emsg;
-    auto set = cmdargs::from_file(&emsg, is, kwords.fname, kwords.fsize);
+    auto args = cmdargs::from_file(&emsg, is, kwords.fname, kwords.fsize);
     if ( !emsg.empty() ) {
         std::cout << "file parse error: " << emsg << std::endl;
 
