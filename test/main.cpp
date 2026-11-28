@@ -1230,6 +1230,137 @@ repo=https://cdn.example
     }
 }
 
+static void test_positional_multi_00() {
+    struct: cmdargs::kwords_group {
+        CMDARGS_OPTION(cmd, std::string, "verb", positional);
+        CMDARGS_OPTION(package, std::vector<std::string_view>, "packages", optional, positional);
+        CMDARGS_OPTION(repo, std::string, "CDN URL", optional);
+    } const kwords;
+
+    CMDARGS_ASSERT(decltype(kwords.package)::accepts_many() == true);
+    CMDARGS_ASSERT(decltype(kwords.cmd)::accepts_many() == false);
+
+    {
+        const char * const margv[] = {
+            "cmdargs-test"
+            ,"install"
+            ,"gdb"
+            ,"zlib"
+            ,"cmake"
+            ,"--repo=https://cdn.example"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args[kwords.cmd] == "install");
+        CMDARGS_ASSERT(args.is_set(kwords.package));
+        const auto &pkgs = args[kwords.package];
+        CMDARGS_ASSERT(pkgs.size() == 3);
+        CMDARGS_ASSERT(pkgs[0] == "gdb");
+        CMDARGS_ASSERT(pkgs[1] == "zlib");
+        CMDARGS_ASSERT(pkgs[2] == "cmake");
+        CMDARGS_ASSERT(args[kwords.repo] == "https://cdn.example");
+    }
+    {
+        const char * const margv[] = {
+            "cmdargs-test"
+            ,"--repo=https://cdn.example"
+            ,"install"
+            ,"gdb"
+            ,"zlib"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args[kwords.cmd] == "install");
+        const auto &pkgs = args[kwords.package];
+        CMDARGS_ASSERT(pkgs.size() == 2);
+        CMDARGS_ASSERT(pkgs[0] == "gdb");
+        CMDARGS_ASSERT(pkgs[1] == "zlib");
+    }
+    {
+        const char * const margv[] = {
+            "cmdargs-test"
+            ,"install"
+            ,"gdb"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args[kwords.package].size() == 1);
+        CMDARGS_ASSERT(args[kwords.package][0] == "gdb");
+    }
+    {
+        const char * const margv[] = {
+            "cmdargs-test"
+            ,"install"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,kwords
+        );
+
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(!args.is_set(kwords.package));
+    }
+    {
+        // scalar positional still rejects a second leftover token
+        struct: cmdargs::kwords_group {
+            CMDARGS_OPTION(cmd, std::string, "verb", positional);
+            CMDARGS_OPTION(package, std::string, "one package", optional, positional);
+        } const scalar;
+
+        const char * const margv[] = {
+            "cmdargs-test"
+            ,"install"
+            ,"gdb"
+            ,"zlib"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(
+             &emsg
+            ,margc
+            ,cmdargs_mutable_argv(margv)
+            ,scalar
+        );
+
+        CMDARGS_ASSERT(!emsg.empty());
+        CMDARGS_ASSERT(emsg == "there is an extra \"zlib\" positional was specified");
+        (void)args;
+    }
+}
+
 enum class test_command: std::uint32_t {
     install
     ,uninstall
@@ -2142,8 +2273,8 @@ static void test_predefined_converters() {
     {
         struct: cmdargs::kwords_group {
             CMDARGS_OPTION(netsrc, std::string, "network source name", optional, not_(fileslist));
-            CMDARGS_OPTION(fileslist, std::vector<std::string>, "source files list", optional, not_(netsrc)
-                ,convert_as_vector<std::string>()
+            CMDARGS_OPTION(fileslist, std::vector<std::string_view>, "source files list", optional, not_(netsrc)
+                ,convert_as_vector<std::string_view>()
             );
             CMDARGS_OPTION(fmode, std::string, "processing mode", or_(netsrc, fileslist));
         } const kwords;
@@ -2172,7 +2303,7 @@ static void test_predefined_converters() {
         CMDARGS_ASSERT(args[kwords.fmode] == "read");
         CMDARGS_ASSERT(args.get(kwords.netsrc, std::string{"192.168.1.101"}) == "192.168.1.101");
         const auto &fileslist = args[kwords.fileslist];
-        CMDARGS_ASSERT(fileslist == (std::vector<std::string>{"1.txt", "2.txt"}));
+        CMDARGS_ASSERT(fileslist == (std::vector<std::string_view>{"1.txt", "2.txt"}));
     }
     {
         struct: cmdargs::kwords_group {
@@ -2212,8 +2343,8 @@ static void test_predefined_converters() {
     {
         struct: cmdargs::kwords_group {
             CMDARGS_OPTION(netsrc, std::string, "network source name", optional, not_(fileslist));
-            CMDARGS_OPTION(fileslist, std::list<std::string>, "source files list", optional, not_(netsrc)
-                ,convert_as_list<std::string>()
+            CMDARGS_OPTION(fileslist, std::list<std::string_view>, "source files list", optional, not_(netsrc)
+                ,convert_as_list<std::string_view>()
             );
             CMDARGS_OPTION(fmode, std::string, "processing mode", or_(netsrc, fileslist));
         } const kwords;
@@ -2242,7 +2373,7 @@ static void test_predefined_converters() {
         CMDARGS_ASSERT(args[kwords.fmode] == "read");
         CMDARGS_ASSERT(args.get(kwords.netsrc, std::string{"192.168.1.101"}) == "192.168.1.101");
         const auto &fileslist = args[kwords.fileslist];
-        CMDARGS_ASSERT(fileslist == (std::list<std::string>{"1.txt", "2.txt"}));
+        CMDARGS_ASSERT(fileslist == (std::list<std::string_view>{"1.txt", "2.txt"}));
     }
     {
         struct: cmdargs::kwords_group {
@@ -3050,6 +3181,7 @@ int main(int, char **) {
     TEST(test_converter_00);
 
     TEST(test_positional_00);
+    TEST(test_positional_multi_00);
     TEST(test_positional_enum_00);
     TEST(test_short_00);
 

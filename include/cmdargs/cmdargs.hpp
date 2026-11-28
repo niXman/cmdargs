@@ -574,6 +574,20 @@ void from_string_impl(T *val, std::string_view str) {
 }
 
 /*************************************************************************************************/
+
+template<typename T>
+struct is_sequence_container: std::false_type {};
+
+template<typename T, typename A>
+struct is_sequence_container<std::vector<T, A>>: std::true_type {};
+
+template<typename T, typename A>
+struct is_sequence_container<std::list<T, A>>: std::true_type {};
+
+template<typename T>
+inline constexpr bool is_sequence_container_v = is_sequence_container<T>::value;
+
+/*************************************************************************************************/
 // contains and filter
 
 template<
@@ -1433,6 +1447,8 @@ public:
     bool is_required() const noexcept { return m_is_required; }
     bool is_optional() const noexcept { return !is_required(); }
     bool is_positional() const noexcept { return m_is_positional; }
+    static constexpr bool accepts_many() noexcept
+    { return details::is_sequence_container_v<value_type>; }
     bool has_short() const noexcept { return m_short_name != '\0'; }
     char short_name() const noexcept { return m_short_name; }
     bool is_set() const noexcept { return m_value.has_value(); }
@@ -1452,12 +1468,35 @@ public:
     bool validate(std::string_view str) const noexcept { return m_validator(str); }
     bool uses_custom_converter() const noexcept { return m_uses_custom_converter; }
     bool convert(std::string_view str) {
+        if constexpr ( accepts_many() ) {
+            if ( !m_value.has_value() ) {
+                m_value.emplace();
+            }
+
+            return m_converter(*m_value, str);
+        }
+
         value_type v{};
         if ( m_converter(v, str) ) {
             m_value = std::move(v);
+
             return true;
         }
+
         return false;
+    }
+
+    template<typename OS>
+    void print_value(OS &os) const {
+        if constexpr ( accepts_many() ) {
+            const char *sep = "";
+            for ( const auto &elem: get_value() ) {
+                os << sep << elem;
+                sep = ",";
+            }
+        } else {
+            os << get_value();
+        }
     }
 
     template<typename OS>
@@ -1471,13 +1510,20 @@ public:
             << "value           : "
         ;
         if ( m_value.has_value() ) {
-            os << m_value.value();
+            print_value(os);
         } else {
             if ( m_default_value.has_value() ) {
-                os
-                    << m_default_value.value()
-                    << " (D)"
-                ;
+                if constexpr ( accepts_many() ) {
+                    const char *sep = "";
+                    for ( const auto &elem: m_default_value.value() ) {
+                        os << sep << elem;
+                        sep = ",";
+                    }
+                } else {
+                    os << m_default_value.value();
+                }
+
+                os << " (D)";
             } else {
                 os << "<UNINITIALIZED>";
             }
@@ -1531,7 +1577,14 @@ public:
 
 private:
     static bool default_converter(value_type &dst, std::string_view str) {
-        details::from_string_impl(&dst, str);
+        if constexpr ( accepts_many() ) {
+            typename value_type::value_type elem{};
+            details::from_string_impl(&elem, str);
+            dst.push_back(std::move(elem));
+        } else {
+            details::from_string_impl(&dst, str);
+        }
+
         return true;
     }
     static bool default_validator(std::string_view /*str*/) {
@@ -2846,7 +2899,9 @@ void parse_kv_list(
                 bool assigned = false;
                 args.for_each(
                     [tok, &msg, &assigned](auto &item) {
-                        if ( assigned || !item.is_positional() || item.is_set() ) {
+                        if ( assigned || !item.is_positional()
+                            || (item.is_set() && !item.accepts_many()) )
+                        {
                             return true;
                         }
                         assigned = true;
@@ -3176,13 +3231,25 @@ OS& to_file(OS &os, const args_pack<Args...> &args, bool inited_only = true) {
             bool is_set = item.is_set();
             bool has_default = item.has_default();
             if ( is_set || has_default ) {
-                const auto &value = (!is_set) ? item.get_default_value() : item.get_value();
                 using decayed = typename std::decay_t<decltype(item)>;
-                if constexpr ( std::is_same_v<typename decayed::value_type, bool> ) {
-                    os << value ? "true" : "false";
+                if ( is_set ) {
+                    if constexpr ( std::is_same_v<typename decayed::value_type, bool> ) {
+                        os << (item.get_value() ? "true" : "false");
+                    } else {
+                        item.print_value(os);
+                    }
+                } else if constexpr ( std::is_same_v<typename decayed::value_type, bool> ) {
+                    os << (item.get_default_value() ? "true" : "false");
+                } else if constexpr ( decayed::accepts_many() ) {
+                    const char *sep = "";
+                    for ( const auto &elem: item.get_default_value() ) {
+                        os << sep << elem;
+                        sep = ",";
+                    }
                 } else {
-                    os << value;
+                    os << item.get_default_value();
                 }
+
                 if ( !is_set ) {
                     os << " (D)";
                 }
@@ -3273,9 +3340,18 @@ OS& show_help(OS &os, const char *argv0, const args_pack<Args...> &args) {
         if ( item.is_positional() ) {
             out << item.name() << "=";
             if ( item.is_set() ) {
-                out << item.get_value();
+                item.print_value(out);
             } else if ( item.has_default() ) {
-                out << item.get_default_value();
+                using decayed = typename std::decay_t<decltype(item)>;
+                if constexpr ( decayed::accepts_many() ) {
+                    const char *sep = "";
+                    for ( const auto &elem: item.get_default_value() ) {
+                        out << sep << elem;
+                        sep = ",";
+                    }
+                } else {
+                    out << item.get_default_value();
+                }
             } else {
                 out << "*";
             }
