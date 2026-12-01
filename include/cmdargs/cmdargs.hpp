@@ -2794,6 +2794,15 @@ bool apply_short_option(
                     return false;
                 }
                 static const std::string_view _true{"true"};
+                if ( !item.validate(_true) ) {
+                    msg = "an invalid value \"";
+                    msg += _true;
+                    msg += "\" was received for \"-";
+                    msg += s;
+                    msg += "\" option";
+
+                    return false;
+                }
                 item.convert(_true);
             }
             if ( item.name() == details::help_option_type::tag_name()
@@ -3054,17 +3063,41 @@ void parse_kv_list(
                     return;
                 }
 
+                std::string msg;
                 args.for_each(
-                    [key](auto &item) {
-                        if ( item.name() == key ) {
-                            static const std::string_view _true{"true"};
-                            item.convert(_true);
+                    [pref, key, &msg](auto &item) {
+                        if ( item.name() != key ) {
+                            return true;
+                        }
+
+                        static const std::string_view _true{"true"};
+                        if ( !item.validate(_true) ) {
+                            msg = "an invalid value \"";
+                            msg += _true;
+                            msg += "\" was received for \"";
+                            msg += (pref ? pref : "");
+                            msg += key;
+                            msg += "\" option";
+
                             return false;
                         }
-                        return true;
+
+                        item.convert(_true);
+
+                        return false;
                     }
                     ,false
                 );
+
+                if ( !msg.empty() ) {
+                    if ( emsg ) {
+                        *emsg = std::move(msg);
+                    } else {
+                        throw invalid_argument(msg);
+                    }
+
+                    return;
+                }
             } else {
                 // version case
                 args.for_each(

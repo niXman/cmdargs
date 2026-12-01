@@ -1742,6 +1742,148 @@ static void test_validator_with_deps_00() {
 
 /*************************************************************************************************/
 
+// Bare bool flags (--flag / -f without =) must still run validator_, including
+// validator_with_deps (e.g. --myself/--installed gated by the command).
+static void test_validator_bare_bool_00() {
+    struct: cmdargs::kwords_group {
+        CMDARGS_OPTION(locked, bool, "locked", optional
+            ,validator_([](std::string_view) { return false; })
+        );
+        CMDARGS_OPTION(ok, bool, "ok", optional, short_('o')
+            ,validator_([](std::string_view sv) { return sv == "true"; })
+        );
+    } const plain;
+
+    struct: cmdargs::kwords_group {
+        CMDARGS_OPTION(mode, std::string, "mode", positional);
+        CMDARGS_OPTION(flag, bool, "flag", optional, short_('f')
+            ,validator_([](std::string_view, const std::optional<std::string> &m) {
+                return m.has_value() && *m == "update";
+            }, mode)
+        );
+    } const gated;
+
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"--locked"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), plain);
+        (void)args;
+        CMDARGS_ASSERT(!emsg.empty());
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"--locked=true"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), plain);
+        (void)args;
+        CMDARGS_ASSERT(!emsg.empty());
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"--ok"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), plain);
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args.is_set(plain.ok));
+        CMDARGS_ASSERT(args.get(plain.ok));
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"-o"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), plain);
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args.is_set(plain.ok));
+        CMDARGS_ASSERT(args.get(plain.ok));
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"update"
+            ,"--flag"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), gated);
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args.is_set(gated.flag));
+        CMDARGS_ASSERT(args.get(gated.flag));
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"update"
+            ,"-f"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), gated);
+        CMDARGS_ASSERT(emsg.empty());
+        CMDARGS_ASSERT(args.is_set(gated.flag));
+        CMDARGS_ASSERT(args.get(gated.flag));
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"install"
+            ,"--flag"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), gated);
+        (void)args;
+        CMDARGS_ASSERT(!emsg.empty());
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"install"
+            ,"-f"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), gated);
+        (void)args;
+        CMDARGS_ASSERT(!emsg.empty());
+    }
+    {
+        const char * const margv[] = {
+             "cmdargs-test"
+            ,"install"
+            ,"--flag=true"
+        };
+        int margc = sizeof(margv)/sizeof(margv[0]);
+
+        std::string emsg;
+        auto args = cmdargs::parse_args(&emsg, margc, cmdargs_mutable_argv(margv), gated);
+        (void)args;
+        CMDARGS_ASSERT(!emsg.empty());
+    }
+}
+
+/*************************************************************************************************/
+
 static void test_converter_with_deps_00() {
     struct: cmdargs::kwords_group {
         CMDARGS_OPTION(scale, std::string, "scale", optional, default_(std::string("1")));
@@ -3188,6 +3330,7 @@ int main(int, char **) {
     TEST(test_reserved_names_00);
 
     TEST(test_validator_with_deps_00);
+    TEST(test_validator_bare_bool_00);
 
     TEST(test_converter_with_deps_00);
 
